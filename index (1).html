@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>मेरी कॉपी</title>
+<style>
+:root{--bg:#eef3f8;--paper:#fff;--ink:#17263c;--blue:#2450b2;--line:#c9d8ec;--red:#b3362f;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#121a27;--paper:#1b2637;--ink:#e6edf7;--blue:#8fb0ff;--line:#34465f;--red:#ff8d85}}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"Noto Sans Devanagari",system-ui,sans-serif;line-height:1.7}
+main{max-width:640px;margin:auto;padding:20px 16px}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px}
+h1{margin:0;color:var(--blue)}
+button{font:inherit;padding:8px 16px;border:1px solid var(--blue);border-radius:6px;background:transparent;color:var(--blue);cursor:pointer}
+textarea{box-sizing:border-box;width:100%;min-height:96px;margin:16px 0 8px;padding:12px;font:inherit;background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:6px}
+ul{list-style:none;padding:0}
+li{background:var(--paper);border-left:3px solid var(--red);margin:10px 0;padding:10px 12px;display:flex;justify-content:space-between;gap:12px}
+li span{white-space:pre-wrap;overflow-wrap:anywhere}
+li button{border:0;color:var(--red);align-self:start}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>मेरी कॉपी</h1>
+    <button id="auth">Google से लॉगिन करें</button>
+  </header>
+  <p id="msg" role="status"></p>
+  <section id="app" hidden>
+    <textarea id="text" aria-label="नई टिप्पणी" placeholder="यहाँ लिखें…"></textarea>
+    <button id="save">सहेजें</button>
+    <ul id="list"></ul>
+  </section>
+</main>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { getFirestore, collection, addDoc, deleteDoc, doc, onSnapshot, query, orderBy } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyCHnmBV0xQEmlLKttQMH3G-ZHsHa7bWvkc",
+  authDomain: "first-project-1ecb0.firebaseapp.com",
+  projectId: "first-project-1ecb0",
+  storageBucket: "first-project-1ecb0.firebasestorage.app",
+  messagingSenderId: "92767462953",
+  appId: "1:92767462953:web:f32f6da0dc889a5c4d1e38"
+};
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const $ = id => document.getElementById(id);
+const fail = e => $("msg").textContent = "गड़बड़: " + (e.code || e.message);
+let stop;
+
+$("auth").onclick = () => {
+  $("msg").textContent = "";
+  (auth.currentUser ? signOut(auth) : signInWithPopup(auth, new GoogleAuthProvider())).catch(fail);
+};
+
+onAuthStateChanged(auth, user => {
+  if (stop) stop();
+  $("list").replaceChildren();
+  $("app").hidden = !user;
+  $("auth").textContent = user ? "लॉगआउट" : "Google से लॉगिन करें";
+  if (!user) return;
+  const notes = query(collection(db, "users", user.uid, "notes"), orderBy("time", "desc"));
+  stop = onSnapshot(notes, snap => {
+    $("list").replaceChildren(...snap.docs.map(d => {
+      const li = document.createElement("li");
+      const span = document.createElement("span");
+      const del = document.createElement("button");
+      span.textContent = d.data().text;
+      del.textContent = "हटाएँ";
+      del.onclick = () => { if (confirm("यह टिप्पणी हटाएँ?")) deleteDoc(d.ref).catch(fail); };
+      li.append(span, del);
+      return li;
+    }));
+  }, fail);
+});
+
+$("save").onclick = () => {
+  const text = $("text").value.trim();
+  if (!text || !auth.currentUser) return;
+  $("text").value = "";
+  addDoc(collection(db, "users", auth.currentUser.uid, "notes"), { text, time: Date.now() })
+    .catch(e => { $("text").value = text; fail(e); });
+};
+</script>
+</body>
+</html>
