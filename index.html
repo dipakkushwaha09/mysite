@@ -7,16 +7,25 @@
 <style>
 :root{--bg:#eef3f8;--paper:#fff;--ink:#17263c;--blue:#2450b2;--line:#c9d8ec;--red:#b3362f;color-scheme:light dark}
 @media(prefers-color-scheme:dark){:root{--bg:#121a27;--paper:#1b2637;--ink:#e6edf7;--blue:#8fb0ff;--line:#34465f;--red:#ff8d85}}
+*{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font-family:"Noto Sans Devanagari",system-ui,sans-serif;line-height:1.7}
 main{max-width:640px;margin:auto;padding:20px 16px}
 header{display:flex;justify-content:space-between;align-items:center;gap:12px}
 h1{margin:0;color:var(--blue)}
+h2{color:var(--blue);margin:28px 0 8px;font-size:1.2rem}
 button{font:inherit;padding:8px 16px;border:1px solid var(--blue);border-radius:6px;background:transparent;color:var(--blue);cursor:pointer}
-textarea{box-sizing:border-box;width:100%;min-height:96px;margin:16px 0 8px;padding:12px;font:inherit;background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:6px}
+input[type=password],textarea{width:100%;padding:12px;font:inherit;background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:6px}
+textarea{min-height:96px;margin:16px 0 8px}
 ul{list-style:none;padding:0}
 li{background:var(--paper);border-left:3px solid var(--red);margin:10px 0;padding:10px 12px;display:flex;justify-content:space-between;gap:12px}
 li span{white-space:pre-wrap;overflow-wrap:anywhere}
 li button{border:0;color:var(--red);align-self:start}
+.row{display:flex;gap:8px;margin:8px 0;flex-wrap:wrap}
+.row input[type=password]{flex:1;min-width:140px}
+#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px;margin-top:12px}
+.ph{position:relative;background:var(--paper);border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.ph img{display:block;width:100%;aspect-ratio:1;object-fit:cover}
+.ph button{position:absolute;top:4px;right:4px;padding:2px 8px;border:0;background:rgba(0,0,0,.65);color:#fff}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -31,6 +40,18 @@ li button{border:0;color:var(--red);align-self:start}
     <textarea id="text" aria-label="नई टिप्पणी" placeholder="यहाँ लिखें…"></textarea>
     <button id="save">सहेजें</button>
     <ul id="list"></ul>
+
+  </section>
+  <section>
+    <h2>📷 फ़ोटो</h2>
+    <div class="row">
+      <input type="password" id="pw" placeholder="फ़ोटो का पासवर्ड" autocomplete="off">
+      <button id="open">खोलें</button>
+    </div>
+    <div id="photoBox" hidden>
+      <input type="file" id="file" accept="image/*" multiple hidden>
+      <div id="grid"></div>
+    </div>
   </section>
 </main>
 
@@ -53,7 +74,7 @@ const auth = getAuth(app);
 const db = getFirestore(app);
 const $ = id => document.getElementById(id);
 const fail = e => $("msg").textContent = "गड़बड़: " + (e.code || e.message);
-let stop;
+let stop, stopPh, pass = "";
 
 $("auth").onclick = () => {
   $("msg").textContent = "";
@@ -63,6 +84,8 @@ $("auth").onclick = () => {
 onAuthStateChanged(auth, user => {
   if (stop) stop();
   $("list").replaceChildren();
+  $("file").hidden = !user;
+  if (pass) openGallery();
   $("app").hidden = !user;
   $("auth").textContent = user ? "लॉगआउट" : "Google से लॉगिन करें";
   if (!user) return;
@@ -87,6 +110,82 @@ $("save").onclick = () => {
   $("text").value = "";
   addDoc(collection(db, "users", auth.currentUser.uid, "notes"), { text, time: Date.now() })
     .catch(e => { $("text").value = text; fail(e); });
+};
+
+/* ---------- फ़ोटो ---------- */
+const photosCol = () => collection(db, "gallery", pass, "photos");
+
+function openGallery() {
+  if (stopPh) stopPh();
+  $("photoBox").hidden = false;
+  stopPh = onSnapshot(query(photosCol(), orderBy("time", "desc")), snap => {
+    const mine = !!auth.currentUser;
+    $("grid").replaceChildren(...snap.docs.map(d => {
+      const box = document.createElement("div");
+      const img = document.createElement("img");
+      box.className = "ph";
+      img.src = d.data().data;
+      img.loading = "lazy";
+      box.append(img);
+      if (mine) {
+        const del = document.createElement("button");
+        del.textContent = "✕";
+        del.setAttribute("aria-label", "फ़ोटो हटाएँ");
+        del.onclick = () => { if (confirm("यह फ़ोटो हटाएँ?")) deleteDoc(d.ref).catch(fail); };
+        box.append(del);
+      }
+      return box;
+    }));
+    if (snap.empty) $("msg").textContent = "कोई फ़ोटो नहीं मिली (पासवर्ड गलत हो सकता है)";
+  }, () => { $("msg").textContent = "पासवर्ड गलत है"; });
+}
+
+$("open").onclick = () => {
+  const p = $("pw").value.trim();
+  if (!p || p.includes("/")) { $("msg").textContent = "सही पासवर्ड लिखें (/ नहीं चलेगा)"; return; }
+  $("msg").textContent = "";
+  pass = p;
+  openGallery();
+};
+
+const MAX = 700000; // अक्षर (≈ 700 KB)
+function shrink(file) {
+  return new Promise((ok, no) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      let side = 1280, q = 0.8, out = "";
+      for (let i = 0; i < 12; i++) {
+        const r = Math.min(1, side / Math.max(img.width, img.height));
+        const c = document.createElement("canvas");
+        c.width = Math.max(1, Math.round(img.width * r));
+        c.height = Math.max(1, Math.round(img.height * r));
+        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+        out = c.toDataURL("image/jpeg", q);
+        if (out.length < MAX) break;
+        q = Math.max(0.4, q - 0.1);
+        side *= 0.8;
+      }
+      URL.revokeObjectURL(url);
+      out.length < MAX ? ok(out) : no(new Error("फ़ोटो बहुत बड़ी है"));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); no(new Error("फ़ोटो नहीं खुली")); };
+    img.src = url;
+  });
+}
+
+$("file").onchange = async e => {
+  const files = [...e.target.files];
+  e.target.value = "";
+  if (!pass || !files.length) return;
+  for (const f of files) {
+    try {
+      $("msg").textContent = "अपलोड हो रहा है…";
+      const data = await shrink(f);
+      await addDoc(photosCol(), { data, time: Date.now() });
+      $("msg").textContent = "";
+    } catch (err) { fail(err); }
+  }
 };
 </script>
 </body>
